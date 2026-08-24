@@ -81,6 +81,10 @@ pub struct RunConfig {
 
     // multi-tenant (fairness workloads)
     pub num_tenants: u16,
+    /// Probability mass assigned to tenant 0 (the "aggressor"); the rest split
+    /// the remaining tenants uniformly. 0.0 == uniform round-robin (no skew).
+    /// Only active when `num_tenants > 1`.
+    pub tenant_skew: f64,
 
     // SLOs (ns); 0 disables
     pub slo_ttft_ns: u64,
@@ -108,6 +112,7 @@ impl Default for RunConfig {
             max_num_batched_tokens: 2048,
             max_num_seqs: 64,
             num_tenants: 1,
+            tenant_skew: 0.0,
             slo_ttft_ns: 500_000_000, // 500 ms
             slo_tpot_ns: 50_000_000,  // 50 ms/token
             warmup_frac: 0.1,

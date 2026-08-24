@@ -27,6 +27,13 @@ else
   CSV=results/study_quick.csv
 fi
 
+echo "==> multi-tenant fairness study -> results/fairness.csv"
+if [ "$MODE" = "full" ]; then
+  cargo run --release --quiet -- fairness --out results/fairness.csv
+else
+  cargo run --release --quiet -- fairness --quick --out results/fairness.csv
+fi
+
 echo "==> exporting a trace event stream for the viewer"
 cargo run --release --quiet -- trace --policy noisy_srpt --family context_aware --rps 20 --out results/events.csv
 

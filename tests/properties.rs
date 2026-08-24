@@ -149,6 +149,43 @@ fn no_future_info_leakage_policy_view() {
     );
 }
 
+/// Fairness / noisy-neighbor isolation: with an aggressor tenant sending most of
+/// the load, VTC must deliver strictly better goodput to the *well-behaved*
+/// tenants than FCFS does at the overload knee. FCFS lets the flood sink
+/// everyone; VTC throttles the aggressor to protect the victims.
+#[test]
+fn vtc_protects_victims_under_overload() {
+    let mut c = base_cfg(1, 18.0, Workload::Poisson);
+    c.num_tenants = 4;
+    c.tenant_skew = 0.55;
+    c.num_requests = 1200;
+
+    let victim_goodput = |out: &schedlab_rs::sim::RunOutput| -> f64 {
+        let mut sum = 0.0;
+        let mut n = 0u32;
+        for t in &out.per_tenant {
+            if t.tenant != 0 {
+                sum += t.goodput_at_slo;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            sum / n as f64
+        } else {
+            0.0
+        }
+    };
+
+    let fcfs = sim::run_once(&c, PolicyKind::Fcfs, CostFamily::ContextAware, false);
+    let vtc = sim::run_once(&c, PolicyKind::VtcFair, CostFamily::ContextAware, false);
+    let vf = victim_goodput(&fcfs);
+    let vv = victim_goodput(&vtc);
+    assert!(
+        vv > vf + 0.1,
+        "VTC should protect victims under overload: victim goodput vtc={vv:.3} fcfs={vf:.3}"
+    );
+}
+
 /// Cost-model monotonicity: adding work never makes a step faster.
 #[test]
 fn cost_models_are_monotonic() {

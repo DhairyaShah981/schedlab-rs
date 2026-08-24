@@ -232,6 +232,40 @@ def plot_trace(events_path, outdir):
     print("wrote", p)
 
 
+def plot_fairness(path, outdir):
+    """Noisy-neighbor isolation: victim vs aggressor goodput as load rises."""
+    rows = load(path)
+    if not rows:
+        return
+    policies = ["fcfs", "noisy_srpt", "vtc_fair"]
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+    for col, title, a in [
+        ("victim_goodput", "Well-behaved tenants (victims)", ax[0]),
+        ("aggressor_goodput", "Aggressor (tenant 0, 55% of load)", ax[1]),
+    ]:
+        for pol in policies:
+            series = defaultdict(list)
+            for r in rows:
+                if r["policy"] == pol:
+                    series[fnum(r["rps"])].append(fnum(r[col]))
+            if not series:
+                continue
+            xs = sorted(series)
+            ys = [mean(series[x]) for x in xs]
+            a.plot(xs, ys, marker="o", label=pol, color=POLICY_COLOR.get(pol))
+        a.set_title(title)
+        a.set_xlabel("arrival rate (req/s)")
+        a.grid(alpha=0.3)
+        a.set_ylim(-0.02, 1.05)
+    ax[0].set_ylabel("goodput @ SLO")
+    ax[0].legend(loc="upper right", fontsize=8)
+    fig.suptitle("Noisy-neighbor isolation — FCFS sinks everyone; VTC protects the victims")
+    fig.tight_layout()
+    p = f"{outdir}/fairness.png"
+    fig.savefig(p, dpi=130)
+    print("wrote", p)
+
+
 def main():
     csv_path = sys.argv[1] if len(sys.argv) > 1 else "results/study.csv"
     outdir = sys.argv[2] if len(sys.argv) > 2 else "results"
@@ -248,6 +282,9 @@ def main():
     ev = os.path.join(outdir, "events.csv")
     if os.path.exists(ev):
         plot_trace(ev, outdir)
+    fair = os.path.join(outdir, "fairness.csv")
+    if os.path.exists(fair):
+        plot_fairness(fair, outdir)
 
 
 if __name__ == "__main__":

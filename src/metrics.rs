@@ -150,6 +150,99 @@ pub fn compute(
     }
 }
 
+/// Per-tenant latency/goodput breakdown over the measurement window. Used by
+/// the fairness study: the interesting quantity is how *unequally* tenants are
+/// treated under contention, which end-of-run cumulative service cannot show
+/// (a finite trace always drains, so totals are policy-independent).
+#[derive(Clone, Debug)]
+pub struct TenantMetrics {
+    pub tenant: u16,
+    pub counted: u64,
+    pub ttft_p50: u64,
+    pub ttft_p99: u64,
+    pub goodput_at_slo: f64,
+}
+
+/// Compute per-tenant metrics plus two disparity summaries:
+/// - Jain's index over per-tenant goodput (1.0 == perfectly equal), and
+/// - the max/min ratio of per-tenant p99 TTFT (1.0 == equal; higher == one
+///   tenant is starved).
+pub fn compute_per_tenant(
+    reqs: &HashMap<u32, Request>,
+    window_start_ns: u64,
+    window_end_ns: u64,
+) -> (Vec<TenantMetrics>, f64, f64) {
+    let mut by_tenant: std::collections::BTreeMap<u16, (Vec<u64>, u64, u64)> =
+        std::collections::BTreeMap::new();
+    for r in reqs.values() {
+        if r.arrival_ns < window_start_ns || r.arrival_ns >= window_end_ns {
+            continue;
+        }
+        let e = by_tenant.entry(r.tenant).or_default();
+        e.1 += 1; // counted
+        if let Some(f) = r.finish_ns {
+            let t = r.ttft_ns().unwrap_or(0);
+            e.0.push(t);
+            let ttft_ok = r.slo_ttft_ns == 0 || t <= r.slo_ttft_ns;
+            let tpot_ok = r.slo_tpot_ns == 0 || r.mean_tpot_ns().is_none_or(|x| x <= r.slo_tpot_ns);
+            let _ = f;
+            if ttft_ok && tpot_ok {
+                e.2 += 1; // good
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for (tenant, (mut ttfts, counted, good)) in by_tenant {
+        ttfts.sort_unstable();
+        out.push(TenantMetrics {
+            tenant,
+            counted,
+            ttft_p50: percentile_sorted(&ttfts, 50.0),
+            ttft_p99: percentile_sorted(&ttfts, 99.0),
+            goodput_at_slo: if counted > 0 {
+                good as f64 / counted as f64
+            } else {
+                0.0
+            },
+        });
+    }
+
+    // Jain over per-tenant goodput.
+    let g: Vec<f64> = out.iter().map(|t| t.goodput_at_slo).collect();
+    let jain = if g.is_empty() {
+        1.0
+    } else {
+        let sum: f64 = g.iter().sum();
+        let sum_sq: f64 = g.iter().map(|v| v * v).sum();
+        if sum_sq <= 0.0 {
+            1.0
+        } else {
+            (sum * sum) / (g.len() as f64 * sum_sq)
+        }
+    };
+
+    // Max/min ratio of per-tenant p99 TTFT.
+    let ttft99: Vec<f64> = out
+        .iter()
+        .filter(|t| t.ttft_p99 > 0)
+        .map(|t| t.ttft_p99 as f64)
+        .collect();
+    let ttft_disparity = if ttft99.len() < 2 {
+        1.0
+    } else {
+        let mx = ttft99.iter().cloned().fold(f64::MIN, f64::max);
+        let mn = ttft99.iter().cloned().fold(f64::MAX, f64::min);
+        if mn > 0.0 {
+            mx / mn
+        } else {
+            1.0
+        }
+    };
+
+    (out, jain, ttft_disparity)
+}
+
 /// Max pairwise gap in weighted service between backlogged tenants, normalized
 /// by mean service. 0 == perfectly fair. This is the VTC-style primary fairness
 /// metric.

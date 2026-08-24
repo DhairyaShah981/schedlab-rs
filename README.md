@@ -30,6 +30,18 @@ should not trust without hardware calibration).*
 
 ![regret vs prediction error](results/regret_vs_sigma.png)
 
+### Fairness: noisy-neighbor isolation
+
+With four tenants where tenant 0 is an aggressor sending 55% of the load, the
+tenant-blind policies and the fairness policy diverge sharply under overload. At
+the knee (≈14–20 req/s) **FCFS lets the aggressor's flood collapse every tenant
+to ~0% goodput**, while **VTC throttles the aggressor to protect the three
+well-behaved tenants (52–78% goodput)**. SRPT is tenant-blind and sits in
+between. At extreme overload even isolation can't fully save the victims —
+an honest limit, not hidden.
+
+![noisy-neighbor isolation](results/fairness.png)
+
 ---
 
 ## Staged claims (please read before judging)
@@ -88,6 +100,9 @@ cargo run --release -- run --policy noisy_srpt --family context_aware --rps 20 -
 # 4. the whole study (deterministic) + rank-stability summary
 cargo run --release -- sweep --quick --out results/study_quick.csv   # <2 min
 cargo run --release -- sweep         --out results/study.csv         # full grid (~8 min)
+
+# 4b. the multi-tenant fairness study (noisy-neighbor isolation)
+cargo run --release -- fairness --out results/fairness.csv
 
 # 5. figures (needs matplotlib)
 python3 scripts/plot.py results/study.csv results/
@@ -165,7 +180,7 @@ this is chunked prefill in action.*
 | `fcfs` | no | arrival order (baseline) |
 | `noisy_srpt` | **no** | predicted-shortest-remaining-work (deployable) |
 | `oracle_srpt` | yes (baseline only) | true-shortest-remaining-work (upper bound) |
-| `vtc_fair` | no | VTC-style least-service-first (multi-tenant; stretch) |
+| `vtc_fair` | no | VTC-style least-service-first — protects tenants from a noisy neighbor (see the fairness study) |
 
 ## Cost-model families (all swept)
 
@@ -197,15 +212,14 @@ Every scheduler conclusion is reported per family, then labeled `stable` /
   predicts neither absolute latency nor which policy wins on a real GPU. That is
   the whole point of the rank-stability labeling and of v2.
 - **Single GPU, dense decoder-only.** No TP/PP, disaggregation, or prefix reuse.
-- **`vtc_fair` is single-tenant-degenerate** in the default sweep (it reduces to
-  FCFS with one tenant); run it with `--tenants N` on a multi-tenant workload to
-  exercise fairness.
+- **Synthetic workloads.** Arrivals/lengths are generated, not replayed from a
+  production trace; a real public-trace loader is planned.
 
 ## Repo layout
 
 ```
 src/          request state machine, paged KV, cost models, mechanism, policies, engine
-tests/        golden traces + property tests
+tests/        golden traces + property tests (incl. fairness guarantee)
 scripts/      plot.py, reproduce.sh, calibrate.py (v2 harness)
 docs/adr/     architecture decision records (0001–0005)
 docs/blog/    "When does shortest-job-first stop winning?"

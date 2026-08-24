@@ -4,7 +4,7 @@
 use crate::config::RunConfig;
 use crate::cost::{CostFamily, CostModel};
 use crate::engine::{Engine, EventRecord};
-use crate::metrics::{self, RunMetrics};
+use crate::metrics::{self, RunMetrics, TenantMetrics};
 use crate::policy::PolicyKind;
 use crate::trace;
 
@@ -14,6 +14,11 @@ pub struct RunOutput {
     pub events: Option<Vec<EventRecord>>,
     pub window_start_ns: u64,
     pub window_end_ns: u64,
+    pub per_tenant: Vec<TenantMetrics>,
+    /// Jain's index over per-tenant goodput (1.0 == perfectly fair).
+    pub tenant_goodput_jain: f64,
+    /// max/min ratio of per-tenant p99 TTFT (1.0 == equal, higher == starvation).
+    pub tenant_ttft_disparity: f64,
 }
 
 /// Run a single simulation with one of the built-in parametric cost families.
@@ -64,6 +69,8 @@ pub fn run_with_cost(
     let tel = engine.run(max_steps);
 
     let metrics = metrics::compute(engine.requests(), &tel, window_start_ns, window_end_ns);
+    let (per_tenant, tenant_goodput_jain, tenant_ttft_disparity) =
+        metrics::compute_per_tenant(engine.requests(), window_start_ns, window_end_ns);
     let events = engine.event_log.clone();
     let steps = engine.step_count();
 
@@ -73,5 +80,8 @@ pub fn run_with_cost(
         events,
         window_start_ns,
         window_end_ns,
+        per_tenant,
+        tenant_goodput_jain,
+        tenant_ttft_disparity,
     }
 }

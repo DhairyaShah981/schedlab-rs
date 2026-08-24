@@ -32,6 +32,7 @@ fn main() {
         "check" => cmd_check(),
         "run" => cmd_run(&flags),
         "sweep" => cmd_sweep(&flags),
+        "fairness" => cmd_fairness(&flags),
         "trace" => cmd_trace(&flags),
         "-h" | "--help" | "help" => print_usage(),
         other => {
@@ -52,6 +53,7 @@ USAGE:\n\
                  [--workload poisson|bimodal|bursty|heavy_tail] [--rps F] [--seed N] [--n N]\n\
                  [--kv-blocks N] [--max-batch-tokens N] [--pred-sigma F] [--tenants N]\n\
   schedlab sweep --out results.csv [--quick]\n\
+  schedlab fairness --out fairness.csv [--quick]\n\
   schedlab trace --out events.csv [--policy ...] [--rps F] [--workload ...]\n"
     );
 }
@@ -355,6 +357,120 @@ fn summarize_stability(rows: &[Row]) {
             println!("  {:<12} {:.4}", pol, sum / c as f64);
         }
     }
+}
+
+fn cmd_fairness(flags: &HashMap<String, String>) {
+    let out_path = flags
+        .get("out")
+        .cloned()
+        .unwrap_or_else(|| "results/fairness.csv".to_string());
+    let quick = flags.contains_key("quick");
+
+    // A classic VTC scenario: 4 tenants, tenant 0 an aggressor sending ~55% of
+    // the load; the other three share the rest. Under contention FCFS serves the
+    // aggressor's flood by arrival order and starves the light tenants; VTC
+    // prioritizes the least-served tenant and should equalize per-tenant goodput.
+    let seeds: Vec<u64> = if quick { vec![1, 2] } else { vec![1, 2, 3] };
+    let rps_grid: Vec<f64> = if quick {
+        vec![10.0, 20.0]
+    } else {
+        vec![6.0, 10.0, 14.0, 20.0, 28.0]
+    };
+    let policies = [PolicyKind::Fcfs, PolicyKind::NoisySrpt, PolicyKind::VtcFair];
+    let family = CostFamily::ContextAware;
+    let n_req = if quick { 800 } else { 2000 };
+
+    let mut csv = String::from(
+        "policy,rps,seed,agg_goodput,aggressor_goodput,victim_goodput,goodput_jain,per_tenant_goodput\n",
+    );
+    // summary: policy -> rps -> (agg, aggressor, victim, n)
+    use std::collections::BTreeMap;
+    let mut agg: BTreeMap<(String, u64), (f64, f64, f64, u64)> = BTreeMap::new();
+
+    for &rps in &rps_grid {
+        for &seed in &seeds {
+            for &policy in &policies {
+                let mut cfg = RunConfig::default();
+                cfg.workload = Workload::Poisson;
+                cfg.arrival_rate_rps = rps;
+                cfg.num_tenants = 4;
+                cfg.tenant_skew = 0.55;
+                cfg.seed = seed;
+                cfg.num_requests = n_req;
+
+                let out = sim::run_once(&cfg, policy, family, false);
+                let (aggressor, victim) = aggressor_victim_goodput(&out.per_tenant);
+                let per_tenant: Vec<String> = out
+                    .per_tenant
+                    .iter()
+                    .map(|t| format!("t{}:{:.3}", t.tenant, t.goodput_at_slo))
+                    .collect();
+                csv.push_str(&format!(
+                    "{},{},{},{:.4},{:.4},{:.4},{:.4},{}\n",
+                    policy.short(),
+                    rps,
+                    seed,
+                    out.metrics.goodput_at_slo,
+                    aggressor,
+                    victim,
+                    out.tenant_goodput_jain,
+                    per_tenant.join(";"),
+                ));
+                let e = agg
+                    .entry((policy.short().to_string(), rps as u64))
+                    .or_insert((0.0, 0.0, 0.0, 0));
+                e.0 += out.metrics.goodput_at_slo;
+                e.1 += aggressor;
+                e.2 += victim;
+                e.3 += 1;
+            }
+        }
+    }
+
+    fs::write(&out_path, &csv).expect("write fairness CSV");
+    println!("wrote fairness study to {out_path}");
+
+    println!("\n=== NOISY-NEIGHBOR ISOLATION (4 tenants; tenant0 sends 55% of load) ===");
+    println!(
+        "{:<12} {:>5} {:>10} {:>12} {:>12}",
+        "policy", "rps", "agg_good", "aggressor", "victims"
+    );
+    for ((pol, rps), (a, ag, vi, n)) in &agg {
+        println!(
+            "{:<12} {:>5} {:>10.3} {:>12.3} {:>12.3}",
+            pol,
+            rps,
+            a / *n as f64,
+            ag / *n as f64,
+            vi / *n as f64
+        );
+    }
+    println!(
+        "\ninterpretation: 'victims' = mean goodput of the 3 well-behaved tenants.\n\
+         Under overload FCFS lets the aggressor's flood sink everyone; vtc_fair\n\
+         throttles the aggressor to protect the victims. Higher victim goodput = better isolation."
+    );
+}
+
+/// Split per-tenant goodput into (aggressor = tenant 0, victims = mean of the rest).
+fn aggressor_victim_goodput(per_tenant: &[schedlab_rs::metrics::TenantMetrics]) -> (f64, f64) {
+    let mut aggressor = 0.0;
+    let mut victim_sum = 0.0;
+    let mut victim_n = 0u32;
+    for t in per_tenant {
+        if t.tenant == 0 {
+            aggressor = t.goodput_at_slo;
+        } else {
+            victim_sum += t.goodput_at_slo;
+            victim_n += 1;
+        }
+    }
+    let victim = if victim_n > 0 {
+        victim_sum / victim_n as f64
+    } else {
+        0.0
+    };
+    (aggressor, victim)
 }
 
 fn cmd_trace(flags: &HashMap<String, String>) {

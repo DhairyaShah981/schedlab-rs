@@ -65,11 +65,7 @@ pub fn generate(cfg: &RunConfig) -> Vec<Request> {
 
         let predicted = predict_length(&mut rng, output, &cfg.prediction, cfg.max_seq_len);
 
-        let tenant = if cfg.num_tenants > 1 {
-            (i % cfg.num_tenants as u32) as u16
-        } else {
-            0
-        };
+        let tenant = assign_tenant(&mut rng, cfg, i);
 
         reqs.push(Request::new(
             i,
@@ -85,6 +81,25 @@ pub fn generate(cfg: &RunConfig) -> Vec<Request> {
 
     reqs.sort_by_key(|r| (r.arrival_ns, r.id));
     reqs
+}
+
+/// Assign a tenant id. Single-tenant runs always return 0 without touching the
+/// RNG (so single-tenant traces are bit-identical to before this feature).
+/// With `tenant_skew > 0`, tenant 0 is an "aggressor" that receives `skew` of
+/// the request mass; the remaining tenants split the rest uniformly.
+fn assign_tenant(rng: &mut StdRng, cfg: &RunConfig, i: u32) -> u16 {
+    if cfg.num_tenants <= 1 {
+        return 0;
+    }
+    if cfg.tenant_skew > 0.0 {
+        if rng.gen::<f64>() < cfg.tenant_skew {
+            0
+        } else {
+            1 + (rng.gen::<u32>() % (cfg.num_tenants as u32 - 1)) as u16
+        }
+    } else {
+        (i % cfg.num_tenants as u32) as u16
+    }
 }
 
 fn sample_exponential(rng: &mut StdRng, rate: f64) -> f64 {
