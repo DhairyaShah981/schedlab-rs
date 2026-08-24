@@ -1,0 +1,55 @@
+wrote 1620 rows to results/study.csv
+
+=== RANK-STABILITY ACROSS COST-MODEL FAMILIES ===
+  [STABLE     ] bimodal|rps10|sig0           -> noisy_srpt
+  [CONDITIONAL] bimodal|rps10|sig0.5         -> context_aware:oracle_srpt linear:noisy_srpt piecewise:oracle_srpt
+  [STABLE     ] bimodal|rps10|sig1           -> oracle_srpt
+  [STABLE     ] bimodal|rps14|sig0           -> noisy_srpt
+  [STABLE     ] bimodal|rps14|sig0.5         -> oracle_srpt
+  [STABLE     ] bimodal|rps14|sig1           -> oracle_srpt
+  [STABLE     ] bimodal|rps20|sig0           -> noisy_srpt
+  [CONDITIONAL] bimodal|rps20|sig0.5         -> context_aware:noisy_srpt linear:oracle_srpt piecewise:oracle_srpt
+  [STABLE     ] bimodal|rps20|sig1           -> oracle_srpt
+  [STABLE     ] bimodal|rps28|sig0           -> noisy_srpt
+  [STABLE     ] bimodal|rps28|sig0.5         -> noisy_srpt
+  [STABLE     ] bimodal|rps28|sig1           -> noisy_srpt
+  [CONDITIONAL] bimodal|rps6|sig0            -> context_aware:noisy_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] bimodal|rps6|sig0.5          -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] bimodal|rps6|sig1            -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [STABLE     ] heavy_tail|rps10|sig0        -> noisy_srpt
+  [STABLE     ] heavy_tail|rps10|sig0.5      -> oracle_srpt
+  [STABLE     ] heavy_tail|rps10|sig1        -> oracle_srpt
+  [STABLE     ] heavy_tail|rps14|sig0        -> noisy_srpt
+  [STABLE     ] heavy_tail|rps14|sig0.5      -> oracle_srpt
+  [STABLE     ] heavy_tail|rps14|sig1        -> oracle_srpt
+  [STABLE     ] heavy_tail|rps20|sig0        -> noisy_srpt
+  [STABLE     ] heavy_tail|rps20|sig0.5      -> oracle_srpt
+  [STABLE     ] heavy_tail|rps20|sig1        -> oracle_srpt
+  [STABLE     ] heavy_tail|rps28|sig0        -> noisy_srpt
+  [STABLE     ] heavy_tail|rps28|sig0.5      -> oracle_srpt
+  [STABLE     ] heavy_tail|rps28|sig1        -> oracle_srpt
+  [CONDITIONAL] heavy_tail|rps6|sig0         -> context_aware:noisy_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] heavy_tail|rps6|sig0.5       -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] heavy_tail|rps6|sig1         -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] poisson|rps10|sig0           -> context_aware:noisy_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] poisson|rps10|sig0.5         -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [CONDITIONAL] poisson|rps10|sig1           -> context_aware:oracle_srpt linear:fcfs piecewise:fcfs
+  [STABLE     ] poisson|rps14|sig0           -> noisy_srpt
+  [CONDITIONAL] poisson|rps14|sig0.5         -> context_aware:oracle_srpt linear:oracle_srpt piecewise:noisy_srpt
+  [CONDITIONAL] poisson|rps14|sig1           -> context_aware:oracle_srpt linear:oracle_srpt piecewise:fcfs
+  [STABLE     ] poisson|rps20|sig0           -> noisy_srpt
+  [CONDITIONAL] poisson|rps20|sig0.5         -> context_aware:noisy_srpt linear:oracle_srpt piecewise:noisy_srpt
+  [STABLE     ] poisson|rps20|sig1           -> oracle_srpt
+  [STABLE     ] poisson|rps28|sig0           -> noisy_srpt
+  [CONDITIONAL] poisson|rps28|sig0.5         -> context_aware:noisy_srpt linear:oracle_srpt piecewise:oracle_srpt
+  [CONDITIONAL] poisson|rps28|sig1           -> context_aware:noisy_srpt linear:oracle_srpt piecewise:oracle_srpt
+  [STABLE     ] poisson|rps6|sig0            -> fcfs
+  [STABLE     ] poisson|rps6|sig0.5          -> fcfs
+  [STABLE     ] poisson|rps6|sig1            -> fcfs
+
+summary: 29 stable, 16 conditional, 0 inconclusive (of 45 scenarios)
+
+=== MEAN GOODPUT REGRET VS ORACLE ===
+  fcfs         0.3581
+  noisy_srpt   0.0119
+  vtc_fair     0.3581

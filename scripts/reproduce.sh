@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# One-command reproduction of the schedlab-rs v1 study.
+#
+#   ./scripts/reproduce.sh          # quick (<2 min, no GPU): sanity + quick sweep + plots
+#   ./scripts/reproduce.sh full     # the full study grid (several minutes)
+#
+# Everything is deterministic: same command -> identical CSV.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+MODE="${1:-quick}"
+
+echo "==> cargo test (golden traces + property tests)"
+cargo test --release --quiet
+
+echo "==> cost-model self-checks"
+cargo run --release --quiet -- check
+
+mkdir -p results
+if [ "$MODE" = "full" ]; then
+  echo "==> full study sweep -> results/study.csv"
+  cargo run --release --quiet -- sweep --out results/study.csv | tee results/study_summary.txt
+  CSV=results/study.csv
+else
+  echo "==> quick study sweep -> results/study_quick.csv"
+  cargo run --release --quiet -- sweep --quick --out results/study_quick.csv | tee results/study_quick_summary.txt
+  CSV=results/study_quick.csv
+fi
+
+echo "==> exporting a trace event stream for the viewer"
+cargo run --release --quiet -- trace --policy noisy_srpt --family context_aware --rps 20 --out results/events.csv
+
+if command -v python3 >/dev/null 2>&1 && python3 -c "import matplotlib" >/dev/null 2>&1; then
+  echo "==> plotting figures -> results/*.png"
+  python3 scripts/plot.py "$CSV" results/
+else
+  echo "!! matplotlib not available; skipping plots (pip install matplotlib to enable)"
+fi
+
+echo "==> done. See results/ for CSV, summary, and figures."

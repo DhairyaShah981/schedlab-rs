@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests (golden traces + property tests)
+        run: cargo test --release
+
+      - name: Cost-model self-checks
+        run: cargo run --release -- check
+
+      - name: Quick study sweep (determinism smoke test)
+        run: |
+          cargo run --release -- sweep --quick --out /tmp/a.csv > /tmp/a.txt
+          cargo run --release -- sweep --quick --out /tmp/b.csv > /tmp/b.txt
+          diff /tmp/a.csv /tmp/b.csv && echo "sweep is deterministic"

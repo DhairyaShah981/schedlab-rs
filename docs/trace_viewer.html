@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>schedlab-rs — trace viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d1117; color: #e6edf3; font: 14px/1.5 -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding: 16px 20px; border-bottom: 1px solid #21262d; }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  .sub { color: #8b949e; font-size: 13px; }
+  main { padding: 16px 20px; max-width: 1100px; }
+  .row { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  input[type=file] { color: #8b949e; }
+  .chart { background: #161b22; border: 1px solid #21262d; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+  .chart h3 { margin: 0 0 6px; font-size: 13px; color: #c9d1d9; font-weight: 600; }
+  canvas { width: 100%; height: 150px; display: block; }
+  .legend { font-size: 12px; color: #8b949e; }
+  .legend span { display: inline-block; margin-right: 12px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+  .hint { color: #8b949e; font-size: 12px; }
+  code { background: #21262d; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>schedlab-rs — trace viewer</h1>
+  <div class="sub">Load an <code>events.csv</code> produced by
+    <code>schedlab trace --out results/events.csv</code> to inspect KV occupancy,
+    queue state, batch composition, and preemptions over simulated time.</div>
+</header>
+<main>
+  <div class="row">
+    <input id="file" type="file" accept=".csv" />
+    <span class="hint">…or run <code>python3 -m http.server</code> in <code>results/</code> and this page will try to fetch <code>events.csv</code>.</span>
+  </div>
+
+  <div class="chart">
+    <h3>KV utilization (0–1)</h3>
+    <canvas id="kv"></canvas>
+    <div class="legend"><span><i class="swatch" style="background:#f85149"></i>KV used / total</span><span><i class="swatch" style="background:#6e40aa"></i>preemption step</span></div>
+  </div>
+  <div class="chart">
+    <h3>Sequences: resident vs waiting (queue depth)</h3>
+    <canvas id="seq"></canvas>
+    <div class="legend"><span><i class="swatch" style="background:#58a6ff"></i>resident</span><span><i class="swatch" style="background:#e3b341"></i>waiting</span></div>
+  </div>
+  <div class="chart">
+    <h3>Batch composition per step</h3>
+    <canvas id="batch"></canvas>
+    <div class="legend"><span><i class="swatch" style="background:#3fb950"></i>prefill tokens</span><span><i class="swatch" style="background:#bc8cff"></i>decode seqs</span></div>
+  </div>
+</main>
+
+<script>
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const head = lines[0].split(",");
+  return lines.slice(1).map(l => {
+    const c = l.split(",");
+    const o = {};
+    head.forEach((h, i) => (o[h] = parseFloat(c[i])));
+    return o;
+  });
+}
+
+function draw(canvasId, rows, series, opts) {
+  const cv = document.getElementById(canvasId);
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  if (!rows.length) return;
+
+  const t = rows.map(r => r.t_ns / 1e9);
+  const tmin = t[0], tmax = t[t.length - 1] || 1;
+  let ymax = opts.ymax;
+  if (ymax == null) {
+    ymax = 0;
+    series.forEach(s => rows.forEach(r => { ymax = Math.max(ymax, s.f(r)); }));
+    ymax = ymax || 1;
+  }
+  const pad = 24;
+  const X = tt => pad + (w - 2 * pad) * (tt - tmin) / (tmax - tmin || 1);
+  const Y = v => (h - pad) - (h - 2 * pad) * (v / ymax);
+
+  // axes
+  ctx.strokeStyle = "#30363d"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+  ctx.fillStyle = "#8b949e"; ctx.font = "10px sans-serif";
+  ctx.fillText("0", 4, h - pad + 3);
+  ctx.fillText(ymax.toFixed(ymax < 2 ? 2 : 0), 2, Y(ymax) + 3);
+
+  // preemption markers
+  if (opts.preempt) {
+    ctx.strokeStyle = "rgba(110,64,170,0.35)";
+    rows.forEach(r => { if (r.preemptions > 0) { const x = X(r.t_ns / 1e9); ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, h - pad); ctx.stroke(); } });
+  }
+
+  series.forEach(s => {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 1.5; ctx.beginPath();
+    rows.forEach((r, i) => { const x = X(t[i]), y = Y(s.f(r)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  });
+}
+
+function render(rows) {
+  draw("kv", rows, [{ color: "#f85149", f: r => r.kv_total ? r.kv_used / r.kv_total : 0 }], { ymax: 1, preempt: true });
+  draw("seq", rows, [
+    { color: "#58a6ff", f: r => r.resident },
+    { color: "#e3b341", f: r => r.waiting },
+  ], {});
+  draw("batch", rows, [
+    { color: "#3fb950", f: r => r.prefill_tokens },
+    { color: "#bc8cff", f: r => r.decode_seqs },
+  ], {});
+}
+
+document.getElementById("file").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => render(parseCSV(rd.result));
+  rd.readAsText(f);
+});
+
+// try to auto-load if served alongside events.csv
+fetch("events.csv").then(r => r.ok ? r.text() : Promise.reject()).then(t => render(parseCSV(t))).catch(() => {});
+window.addEventListener("resize", () => { if (window._rows) render(window._rows); });
+</script>
+</body>
+</html>

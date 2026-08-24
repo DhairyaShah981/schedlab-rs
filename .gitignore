@@ -1,0 +1,14 @@
+/target
+/.cargo-home
+**/*.rs.bk
+Cargo.lock.orig
+.DS_Store
+
+# Large/regenerated study outputs — the CSV + plots are committed selectively;
+# scratch runs are not.
+results/*_quick.csv
+results/events.csv
+results/*.tmp
+results/model*.json
+
+results/*_quick_summary.txt
