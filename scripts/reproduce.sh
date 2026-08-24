@@ -34,12 +34,25 @@ else
   cargo run --release --quiet -- fairness --quick --out results/fairness.csv
 fi
 
+echo "==> real-trace study (Azure LLM inference) -> results/trace_study.csv"
+if command -v python3 >/dev/null 2>&1; then
+  [ -f traces/azure_llm_conv.csv ] || python3 scripts/fetch_trace.py --out traces/azure_llm_conv.csv || true
+fi
+if [ -f traces/azure_llm_conv.csv ]; then
+  if [ "$MODE" = "full" ]; then
+    cargo run --release --quiet -- sweep --trace-file traces/azure_llm_conv.csv --out results/trace_study.csv
+  else
+    cargo run --release --quiet -- sweep --quick --trace-file traces/azure_llm_conv.csv --out results/trace_study.csv
+  fi
+fi
+
 echo "==> exporting a trace event stream for the viewer"
 cargo run --release --quiet -- trace --policy noisy_srpt --family context_aware --rps 20 --out results/events.csv
 
 if command -v python3 >/dev/null 2>&1 && python3 -c "import matplotlib" >/dev/null 2>&1; then
   echo "==> plotting figures -> results/*.png"
   python3 scripts/plot.py "$CSV" results/
+  [ -f results/trace_study.csv ] && python3 scripts/plot.py results/trace_study.csv results/
 else
   echo "!! matplotlib not available; skipping plots (pip install matplotlib to enable)"
 fi

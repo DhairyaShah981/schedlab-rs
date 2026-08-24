@@ -112,6 +112,19 @@ fn cfg_from_flags(flags: &HashMap<String, String>) -> RunConfig {
     if let Some(v) = flags.get("mean-output") {
         cfg.mean_output_tokens = v.parse().unwrap_or(cfg.mean_output_tokens);
     }
+    if let Some(v) = flags.get("max-seq-len") {
+        cfg.max_seq_len = v.parse().unwrap_or(cfg.max_seq_len);
+    }
+    // `--trace-file PATH` replays a real trace and forces workload=trace.
+    if let Some(v) = flags.get("trace-file") {
+        cfg.trace_path = Some(v.clone());
+        cfg.workload = Workload::Trace;
+        // real traces (e.g. Azure) carry prompts well past the synthetic default;
+        // widen the sequence ceiling unless the caller set one explicitly.
+        if !flags.contains_key("max-seq-len") {
+            cfg.max_seq_len = 8192;
+        }
+    }
     cfg
 }
 
@@ -197,21 +210,39 @@ fn cmd_sweep(flags: &HashMap<String, String>) {
         .cloned()
         .unwrap_or_else(|| "results.csv".to_string());
     let quick = flags.contains_key("quick");
+    let trace_file = flags.get("trace-file").cloned();
 
     let seeds: Vec<u64> = if quick { vec![1, 2] } else { vec![1, 2, 3] };
     // Arrival grid is built around a single GPU's ~10 req/s sustainable capacity
     // in the millisecond cost regime, so it crosses underload -> knee -> overload.
-    let rps_grid: Vec<f64> = if quick {
+    // The Azure trace has ~1150-token prompts (4.5x the synthetic default), which
+    // slashes prefill capacity, so it gets its own low-rps grid around its knee.
+    let rps_grid: Vec<f64> = if trace_file.is_some() {
+        if quick {
+            vec![1.0, 2.0]
+        } else {
+            vec![0.5, 1.0, 1.5, 2.0, 3.0]
+        }
+    } else if quick {
         vec![8.0, 20.0]
     } else {
         vec![6.0, 10.0, 14.0, 20.0, 28.0]
     };
-    let sigma_grid: Vec<f64> = if quick {
+    // Real-trace runs are ~3x costlier per run (prompt-heavy), so (like --quick)
+    // trim the prediction-error grid to its endpoints (perfect vs noisy) to keep
+    // the study tractable while still answering the rank-stability question.
+    let sigma_grid: Vec<f64> = if trace_file.is_some() || quick {
         vec![0.0, 0.8]
     } else {
         vec![0.0, 0.5, 1.0]
     };
-    let workloads = [Workload::Poisson, Workload::Bimodal, Workload::HeavyTail];
+    // `--trace-file PATH` swaps the synthetic workloads for a single real trace,
+    // swept across load by rescaling its timestamps to each rps.
+    let workloads: Vec<Workload> = if trace_file.is_some() {
+        vec![Workload::Trace]
+    } else {
+        vec![Workload::Poisson, Workload::Bimodal, Workload::HeavyTail]
+    };
     let deployable = PolicyKind::DEPLOYABLE;
 
     let mut csv = String::new();
@@ -219,7 +250,17 @@ fn cmd_sweep(flags: &HashMap<String, String>) {
     csv.push('\n');
 
     let mut rows: Vec<Row> = Vec::new();
-    let n_req = if quick { 800 } else { 1500 };
+    let n_req = if trace_file.is_some() {
+        if quick {
+            1000
+        } else {
+            1600
+        }
+    } else if quick {
+        800
+    } else {
+        1500
+    };
 
     let mut total = 0u64;
     for &wl in &workloads {
@@ -232,6 +273,10 @@ fn cmd_sweep(flags: &HashMap<String, String>) {
                     cfg.prediction.rel_error_sigma = sigma;
                     cfg.seed = seed;
                     cfg.num_requests = n_req;
+                    if let Some(tf) = &trace_file {
+                        cfg.trace_path = Some(tf.clone());
+                        cfg.max_seq_len = 8192;
+                    }
 
                     // scenario identifies everything except policy/family/seed
                     let scenario = format!("{}|rps{}|sig{}", wl.short(), rps, sigma);

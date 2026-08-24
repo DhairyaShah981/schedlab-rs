@@ -14,6 +14,10 @@ pub enum Workload {
     Bursty,
     /// Heavy-tailed (Pareto) output lengths.
     HeavyTail,
+    /// Replay a real trace file (arrivals + prompt/output lengths from disk).
+    /// Requires `trace_path`; `arrival_rate_rps`, if > 0, rescales the trace's
+    /// timestamps to that mean rate so real workloads can be swept across load.
+    Trace,
 }
 
 impl Workload {
@@ -23,6 +27,7 @@ impl Workload {
             Workload::Bimodal => "bimodal",
             Workload::Bursty => "bursty",
             Workload::HeavyTail => "heavy_tail",
+            Workload::Trace => "trace",
         }
     }
     pub fn parse(s: &str) -> Option<Workload> {
@@ -31,6 +36,7 @@ impl Workload {
             "bimodal" => Some(Workload::Bimodal),
             "bursty" => Some(Workload::Bursty),
             "heavy_tail" => Some(Workload::HeavyTail),
+            "trace" => Some(Workload::Trace),
             _ => None,
         }
     }
@@ -63,6 +69,11 @@ pub struct RunConfig {
     pub num_requests: u32,
     /// Mean arrival rate (requests/second). Drives load.
     pub arrival_rate_rps: f64,
+
+    /// Path to a normalized trace CSV (`arrival_ns,prompt_tokens,output_tokens`
+    /// with an optional `tenant` column). Only used when `workload == Trace`.
+    #[serde(default)]
+    pub trace_path: Option<String>,
 
     // length distribution knobs
     pub mean_prompt_tokens: f64,
@@ -102,6 +113,7 @@ impl Default for RunConfig {
             workload: Workload::Poisson,
             num_requests: 2000,
             arrival_rate_rps: 20.0,
+            trace_path: None,
             mean_prompt_tokens: 256.0,
             mean_output_tokens: 128.0,
             max_seq_len: 4096,

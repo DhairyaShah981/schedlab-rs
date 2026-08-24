@@ -12,3 +12,7 @@ results/*.tmp
 results/model*.json
 
 results/*_quick_summary.txt
+results/*.log
+
+# v2 GPU profiler output (produced on a GPU box, not committed)
+profiles/

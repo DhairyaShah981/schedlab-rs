@@ -13,6 +13,9 @@ use rand_distr::{Distribution, LogNormal, Pareto, Poisson};
 
 /// Generate the request list, sorted by arrival time then id.
 pub fn generate(cfg: &RunConfig) -> Vec<Request> {
+    if cfg.workload == Workload::Trace {
+        return generate_from_trace(cfg);
+    }
     let mut rng = StdRng::seed_from_u64(cfg.seed);
     let mut reqs = Vec::with_capacity(cfg.num_requests as usize);
 
@@ -59,6 +62,8 @@ pub fn generate(cfg: &RunConfig) -> Vec<Request> {
                 let p = Pareto::new(cfg.mean_output_tokens * 0.5, 1.5).unwrap();
                 p.sample(&mut rng)
             }
+            // Trace is handled by an early return in `generate`.
+            Workload::Trace => unreachable!("trace workload handled before this point"),
         };
         let max_out = cfg.max_seq_len.saturating_sub(prompt).max(1);
         let output = (output.round() as u32).clamp(1, max_out);
@@ -79,6 +84,98 @@ pub fn generate(cfg: &RunConfig) -> Vec<Request> {
         ));
     }
 
+    reqs.sort_by_key(|r| (r.arrival_ns, r.id));
+    reqs
+}
+
+/// Replay a real trace from a normalized CSV. Schema (with header):
+///   `arrival_ns,prompt_tokens,output_tokens[,tenant]`
+///
+/// The *actual* output length comes from the file; the policy-visible prediction
+/// is still derived via the configured [`PredictionModel`] (so the no-leakage
+/// guarantee holds on real traces too). If `arrival_rate_rps > 0` the trace's
+/// timestamps are linearly rescaled to that mean rate, letting a single real
+/// trace be swept across load exactly like the synthetic workloads. Lengths are
+/// clamped to `max_seq_len`; the clamped fraction is reported on stderr.
+fn generate_from_trace(cfg: &RunConfig) -> Vec<Request> {
+    let path = cfg
+        .trace_path
+        .as_ref()
+        .expect("workload=trace requires trace_path (use --trace-file PATH)");
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("failed to read trace {path}: {e}"));
+
+    // parse rows: arrival_ns, prompt, output, optional tenant
+    let mut raw: Vec<(u64, u32, u32, u16)> = Vec::new();
+    for (lineno, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // skip a header row if present
+        if lineno == 0 && line.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let f: Vec<&str> = line.split(',').collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let arrival: u64 = f[0].trim().parse().unwrap_or(0);
+        let prompt: u32 = f[1].trim().parse::<f64>().unwrap_or(0.0) as u32;
+        let output: u32 = f[2].trim().parse::<f64>().unwrap_or(0.0) as u32;
+        let tenant: u16 = f.get(3).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        if prompt == 0 && output == 0 {
+            continue;
+        }
+        raw.push((arrival, prompt.max(1), output.max(1), tenant));
+    }
+    assert!(!raw.is_empty(), "trace {path} produced no usable rows");
+
+    raw.sort_by_key(|r| r.0);
+    raw.truncate(cfg.num_requests as usize);
+
+    // rescale arrivals to the target mean rate, if requested
+    let t0 = raw.first().map(|r| r.0).unwrap_or(0);
+    let span_ns = raw.last().map(|r| r.0).unwrap_or(0).saturating_sub(t0);
+    let scale = if cfg.arrival_rate_rps > 0.0 && span_ns > 0 && raw.len() > 1 {
+        let orig_rate = (raw.len() as f64 - 1.0) / (span_ns as f64 / 1e9);
+        orig_rate / cfg.arrival_rate_rps
+    } else {
+        1.0
+    };
+
+    let mut rng = StdRng::seed_from_u64(cfg.seed);
+    let mut clamped = 0u64;
+    let mut reqs = Vec::with_capacity(raw.len());
+    for (i, (arrival, prompt, output, tenant)) in raw.into_iter().enumerate() {
+        let arrival_ns = (((arrival.saturating_sub(t0)) as f64) * scale) as u64;
+        let prompt = prompt.clamp(1, cfg.max_seq_len.saturating_sub(1).max(1));
+        let max_out = cfg.max_seq_len.saturating_sub(prompt).max(1);
+        let output_c = output.clamp(1, max_out);
+        if output_c != output || prompt == cfg.max_seq_len - 1 {
+            clamped += 1;
+        }
+        let predicted = predict_length(&mut rng, output_c, &cfg.prediction, cfg.max_seq_len);
+        let tenant = if cfg.num_tenants > 1 { tenant } else { 0 };
+        reqs.push(Request::new(
+            i as u32,
+            tenant,
+            arrival_ns,
+            prompt,
+            output_c,
+            predicted,
+            cfg.slo_ttft_ns,
+            cfg.slo_tpot_ns,
+        ));
+    }
+
+    if clamped > 0 {
+        eprintln!(
+            "trace: clamped {clamped}/{} requests to max_seq_len={}",
+            reqs.len(),
+            cfg.max_seq_len
+        );
+    }
     reqs.sort_by_key(|r| (r.arrival_ns, r.id));
     reqs
 }

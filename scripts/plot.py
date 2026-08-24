@@ -14,6 +14,7 @@ Pure stdlib CSV parsing; only matplotlib is required. Run:
     python3 scripts/plot.py results/study.csv results/
 """
 import csv
+import math
 import sys
 from collections import defaultdict
 
@@ -48,6 +49,32 @@ def mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
 
 
+# Two-sided 95% Student-t critical values by degrees of freedom (n-1). The sweep
+# uses common random numbers across policies but few seeds, so a normal 1.96
+# would understate the interval; fall back to 1.96 for large n.
+TCRIT_95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447,
+            7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228}
+
+
+def mean_ci(xs):
+    """Return (mean, half-width of the 95% confidence interval)."""
+    xs = list(xs)
+    n = len(xs)
+    m = mean(xs)
+    if n < 2:
+        return m, 0.0
+    var = sum((x - m) ** 2 for x in xs) / (n - 1)
+    se = math.sqrt(var / n)
+    t = TCRIT_95.get(n - 1, 1.96)
+    return m, t * se
+
+
+def band(ax, xs, means, halfs, color, alpha=0.15):
+    lo = [m - h for m, h in zip(means, halfs)]
+    hi = [m + h for m, h in zip(means, halfs)]
+    ax.fill_between(xs, lo, hi, color=color, alpha=alpha, linewidth=0)
+
+
 POLICY_ORDER = ["fcfs", "noisy_srpt", "vtc_fair", "oracle_srpt"]
 POLICY_COLOR = {
     "fcfs": "#888888",
@@ -57,7 +84,7 @@ POLICY_COLOR = {
 }
 
 
-def plot_goodput_vs_load(rows, outdir, family="context_aware", sigma=None):
+def plot_goodput_vs_load(rows, outdir, family="context_aware", sigma=None, prefix=""):
     workloads = sorted({r["workload"] for r in rows})
     # pick the middle sigma present if not specified
     sigmas = sorted({fnum(r["pred_sigma"]) for r in rows})
@@ -81,21 +108,25 @@ def plot_goodput_vs_load(rows, outdir, family="context_aware", sigma=None):
             if not series:
                 continue
             xs = sorted(series)
-            ys = [mean(series[x]) for x in xs]
-            ax.plot(xs, ys, marker="o", label=pol, color=POLICY_COLOR.get(pol))
+            stats = [mean_ci(series[x]) for x in xs]
+            ys = [s[0] for s in stats]
+            halfs = [s[1] for s in stats]
+            c = POLICY_COLOR.get(pol)
+            ax.plot(xs, ys, marker="o", label=pol, color=c)
+            band(ax, xs, ys, halfs, c)
         ax.set_title(f"{wl}  (cost={family}, sigma={sigma})")
         ax.set_xlabel("arrival rate (req/s)")
         ax.grid(alpha=0.3)
     axes[0].set_ylabel("goodput @ SLO")
     axes[0].legend(loc="lower left", fontsize=8)
-    fig.suptitle("Goodput vs load — where does the scheduler stop keeping SLOs?")
+    fig.suptitle("Goodput vs load — where does the scheduler stop keeping SLOs?  (bands = 95% CI)")
     fig.tight_layout()
-    p = f"{outdir}/goodput_vs_load.png"
+    p = f"{outdir}/{prefix}goodput_vs_load.png"
     fig.savefig(p, dpi=130)
     print("wrote", p)
 
 
-def plot_regret_vs_sigma(rows, outdir, family="context_aware"):
+def plot_regret_vs_sigma(rows, outdir, family="context_aware", prefix=""):
     # oracle goodput per (workload, rps, sigma)
     oracle = defaultdict(list)
     for r in rows:
@@ -119,20 +150,24 @@ def plot_regret_vs_sigma(rows, outdir, family="context_aware"):
         if pol not in regret:
             continue
         xs = sorted(regret[pol])
-        ys = [mean(regret[pol][s]) for s in xs]
-        ax.plot(xs, ys, marker="s", label=pol, color=POLICY_COLOR.get(pol))
+        stats = [mean_ci(regret[pol][s]) for s in xs]
+        ys = [s[0] for s in stats]
+        halfs = [s[1] for s in stats]
+        c = POLICY_COLOR.get(pol)
+        ax.plot(xs, ys, marker="s", label=pol, color=c)
+        band(ax, xs, ys, halfs, c)
     ax.set_xlabel("prediction error (lognormal sigma)")
     ax.set_ylabel("mean goodput regret vs oracle")
-    ax.set_title("How fast does prediction error erode SRPT's edge?")
+    ax.set_title("How fast does prediction error erode SRPT's edge?  (bands = 95% CI)")
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)
     fig.tight_layout()
-    p = f"{outdir}/regret_vs_sigma.png"
+    p = f"{outdir}/{prefix}regret_vs_sigma.png"
     fig.savefig(p, dpi=130)
     print("wrote", p)
 
 
-def plot_rank_stability(rows, outdir, sigma=None):
+def plot_rank_stability(rows, outdir, sigma=None, prefix=""):
     families = sorted({r["cost_family"] for r in rows})
     workloads = sorted({r["workload"] for r in rows})
     rps_vals = sorted({fnum(r["arrival_rps"]) for r in rows})
@@ -179,7 +214,7 @@ def plot_rank_stability(rows, outdir, sigma=None):
     cmap = ListedColormap(["#b7e4c7", "#f4a582"])  # green=stable, orange=conditional
     ax.imshow(grid, cmap=cmap, vmin=0, vmax=1, aspect="auto")
     ax.set_xticks(range(len(rps_vals)))
-    ax.set_xticklabels([f"{int(x)}" for x in rps_vals])
+    ax.set_xticklabels([f"{x:g}" for x in rps_vals])
     ax.set_yticks(range(len(workloads)))
     ax.set_yticklabels(workloads)
     ax.set_xlabel("arrival rate (req/s)")
@@ -189,7 +224,7 @@ def plot_rank_stability(rows, outdir, sigma=None):
         for j in range(len(rps_vals)):
             ax.text(j, i, labels[i][j], ha="center", va="center", fontsize=8)
     fig.tight_layout()
-    p = f"{outdir}/rank_stability.png"
+    p = f"{outdir}/{prefix}rank_stability.png"
     fig.savefig(p, dpi=130)
     print("wrote", p)
 
@@ -251,15 +286,19 @@ def plot_fairness(path, outdir):
             if not series:
                 continue
             xs = sorted(series)
-            ys = [mean(series[x]) for x in xs]
-            a.plot(xs, ys, marker="o", label=pol, color=POLICY_COLOR.get(pol))
+            stats = [mean_ci(series[x]) for x in xs]
+            ys = [s[0] for s in stats]
+            halfs = [s[1] for s in stats]
+            c = POLICY_COLOR.get(pol)
+            a.plot(xs, ys, marker="o", label=pol, color=c)
+            band(a, xs, ys, halfs, c)
         a.set_title(title)
         a.set_xlabel("arrival rate (req/s)")
         a.grid(alpha=0.3)
         a.set_ylim(-0.02, 1.05)
     ax[0].set_ylabel("goodput @ SLO")
     ax[0].legend(loc="upper right", fontsize=8)
-    fig.suptitle("Noisy-neighbor isolation — FCFS sinks everyone; VTC protects the victims")
+    fig.suptitle("Noisy-neighbor isolation — FCFS sinks everyone; VTC protects the victims  (bands = 95% CI)")
     fig.tight_layout()
     p = f"{outdir}/fairness.png"
     fig.savefig(p, dpi=130)
@@ -273,9 +312,12 @@ def main():
     if not rows:
         sys.stderr.write("no rows in %s\n" % csv_path)
         sys.exit(1)
-    plot_goodput_vs_load(rows, outdir)
-    plot_regret_vs_sigma(rows, outdir)
-    plot_rank_stability(rows, outdir)
+    # a real-trace study (single workload "trace") gets a "trace_" filename prefix
+    # so it doesn't clobber the synthetic figures.
+    prefix = "trace_" if {r["workload"] for r in rows} == {"trace"} else ""
+    plot_goodput_vs_load(rows, outdir, prefix=prefix)
+    plot_regret_vs_sigma(rows, outdir, prefix=prefix)
+    plot_rank_stability(rows, outdir, prefix=prefix)
     # optional: a trace timeline if an events file is present
     import os
 

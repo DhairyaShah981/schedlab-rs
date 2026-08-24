@@ -42,6 +42,24 @@ an honest limit, not hidden.
 
 ![noisy-neighbor isolation](results/fairness.png)
 
+### Do the findings hold on a real trace?
+
+Re-running the study on the **Azure LLM Inference trace** (19,366 real requests,
+~1,155-token mean prompt — 4.5× heavier than the synthetic default) reproduces
+the headline result: **predicted-SRPT regret is 0.016 vs the oracle** (FCFS
+0.176), i.e. it still captures ~98% of the oracle's goodput on real data. And
+the cost-model dependence persists — **8 of 10 scenarios are stable, 2 are
+conditional**, and the conditional cells land exactly where prediction error
+meets the load knee (rps 1–1.5, σ=0.8), the same signature seen on synthetic
+workloads. The prompt-heavy trace also has a much lower capacity knee (~1 req/s
+vs ~10), which the sweep rescales to automatically.
+
+![real-trace goodput vs load](results/trace_goodput_vs_load.png)
+![real-trace rank stability](results/trace_rank_stability.png)
+
+(Study plots carry 95% confidence-interval bands across seeds, using Student-t
+for the small seed count and common random numbers across policies.)
+
 ---
 
 ## Staged claims (please read before judging)
@@ -110,8 +128,13 @@ cargo run --release -- sweep         --out results/study.csv         # full grid
 # 4b. the multi-tenant fairness study (noisy-neighbor isolation)
 cargo run --release -- fairness --out results/fairness.csv
 
-# 5. figures (needs matplotlib)
+# 4c. the same study on a REAL trace (Azure LLM inference), swept across load
+python3 scripts/fetch_trace.py --out traces/azure_llm_conv.csv
+cargo run --release -- sweep --trace-file traces/azure_llm_conv.csv --out results/trace_study.csv
+
+# 5. figures (needs matplotlib) — study plots carry 95% CI bands across seeds
 python3 scripts/plot.py results/study.csv results/
+python3 scripts/plot.py results/trace_study.csv results/   # -> trace_*.png
 
 # or just:
 ./scripts/reproduce.sh          # quick, end-to-end
@@ -218,15 +241,16 @@ Every scheduler conclusion is reported per family, then labeled `stable` /
   predicts neither absolute latency nor which policy wins on a real GPU. That is
   the whole point of the rank-stability labeling and of v2.
 - **Single GPU, dense decoder-only.** No TP/PP, disaggregation, or prefix reuse.
-- **Synthetic workloads.** Arrivals/lengths are generated, not replayed from a
-  production trace; a real public-trace loader is planned.
+- **Cost model is parametric (v1).** Absolute latencies are illustrative until v2
+  calibration; conclusions are labeled `stable` / `conditional` accordingly.
 
 ## Repo layout
 
 ```
 src/          request state machine, paged KV, cost models, mechanism, policies, engine
 tests/        golden traces + property tests (incl. fairness guarantee)
-scripts/      plot.py, reproduce.sh, calibrate.py + profile_vllm.py (v2 harness)
+scripts/      plot.py, reproduce.sh, fetch_trace.py, calibrate.py + profile_vllm.py (v2)
+traces/       normalized real traces (Azure LLM inference) + schema docs
 docs/adr/     architecture decision records (0001–0005)
 docs/blog/    "When does shortest-job-first stop winning?"
 docs/         gpu-runbook.md (local + cloud-GPU steps), trace_viewer.html
