@@ -57,16 +57,22 @@ always matches the evidence.
   `inconclusive` with respect to its cost-model family.
 - **v2 (roadmap, needs GPU hours):** calibrate the cost model against real vLLM
   profiles and test whether the simulated rankings survive on held-out
-  workloads. The **simulator-side harness ships in v1** — fit a model with
-  [`scripts/calibrate.py`](scripts/calibrate.py) and drop it straight into the
-  engine (`schedlab run --calibrated model.json ...`). The GPU profiling run
-  itself is hardware-gated and is deliberately **not faked**; see
-  [`docs/adr/0005`](docs/adr/0005-v2-calibration-and-validation.md).
+  workloads. The **full loop ships wired in v1** — profile real vLLM with
+  [`scripts/profile_vllm.py`](scripts/profile_vllm.py), fit with
+  [`scripts/calibrate.py`](scripts/calibrate.py), and drop the result straight
+  into the engine (`schedlab run --calibrated model.json ...`). Only the GPU run
+  is hardware-gated, and it is deliberately **not faked**. Step-by-step cloud-GPU
+  and local instructions are in [`docs/gpu-runbook.md`](docs/gpu-runbook.md); the
+  rationale is in [`docs/adr/0005`](docs/adr/0005-v2-calibration-and-validation.md).
 
   ```bash
   # dry run (no GPU): proves the fit -> model.json -> sim loop works end-to-end
   python3 scripts/calibrate.py --synthetic --out results/model.json
   cargo run --release -- run --calibrated results/model.json --policy noisy_srpt --rps 20
+
+  # on a GPU box: profile real vLLM -> fit -> run the sim on measured coefficients
+  python3 scripts/profile_vllm.py --model Qwen/Qwen2.5-0.5B-Instruct --out profiles/profile.csv
+  python3 scripts/calibrate.py --profile profiles/profile.csv --out results/model.json
   ```
 
 ## Why not [Vidur](https://github.com/microsoft/vidur)?
@@ -220,10 +226,10 @@ Every scheduler conclusion is reported per family, then labeled `stable` /
 ```
 src/          request state machine, paged KV, cost models, mechanism, policies, engine
 tests/        golden traces + property tests (incl. fairness guarantee)
-scripts/      plot.py, reproduce.sh, calibrate.py (v2 harness)
+scripts/      plot.py, reproduce.sh, calibrate.py + profile_vllm.py (v2 harness)
 docs/adr/     architecture decision records (0001–0005)
 docs/blog/    "When does shortest-job-first stop winning?"
-docs/         trace_viewer.html (interactive)
+docs/         gpu-runbook.md (local + cloud-GPU steps), trace_viewer.html
 results/      study CSV, summary, figures
 .github/      CI (fmt, clippy -D warnings, tests, determinism smoke test)
 ```

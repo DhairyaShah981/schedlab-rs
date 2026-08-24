@@ -1,0 +1,9 @@
+# Analysis-side Python deps (CPU-only): plotting + calibration fitting.
+# These cover scripts/plot.py and scripts/calibrate.py.
+numpy>=1.24
+matplotlib>=3.7
+
+# NOTE: the GPU profiler (scripts/profile_vllm.py) additionally needs vLLM,
+# which is CUDA-specific and heavy — install it ONLY on the GPU box, separately:
+#     pip install vllm
+# It is intentionally not pinned here so this file stays installable on CPU.
